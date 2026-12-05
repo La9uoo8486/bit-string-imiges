@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>010101 각성</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{background:radial-gradient(ellipse 110% 80% at 50% 60%,#0c1428 0%,#05070f 60%,#010205 100%);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#dfe9ff;touch-action:manipulation}
+canvas{position:fixed;inset:0;display:block}
+#name{position:fixed;top:max(22px,5vh);left:0;right:0;text-align:center;pointer-events:none;opacity:0}
+#name b{display:block;font-family:'Russo One',sans-serif;font-weight:400;font-size:clamp(36px,10vw,76px);line-height:1;
+  color:#eafaff;letter-spacing:.04em;text-shadow:0 0 14px #4fd8ff,0 0 40px #1f8fff88}
+#name span{display:block;margin-top:8px;font-size:clamp(12px,3vw,15px);letter-spacing:.3em;color:#ffd24a}
+#name.on{animation:slam .55s cubic-bezier(.2,1.4,.4,1) forwards}
+@keyframes slam{0%{opacity:0;transform:scale(2.4)}60%{opacity:1}100%{opacity:1;transform:scale(1)}}
+#hint{position:fixed;left:0;right:0;top:16%;text-align:center;font-size:17px;color:#8fa9cc;transition:opacity .6s;pointer-events:none}
+#btn{position:fixed;left:50%;bottom:max(18px,3.5vh);transform:translateX(-50%);font:inherit;font-size:16px;letter-spacing:.06em;
+  min-height:48px;padding:0 30px;border-radius:999px;cursor:pointer;color:#eafaff;
+  background:linear-gradient(180deg,#1f6fd1,#0d3577);border:1px solid #7fd8ff66;
+  box-shadow:0 0 0 1px #0006,0 8px 28px #4fd8ff33,inset 0 1px 0 #ffffff33;transition:opacity .3s,transform .15s}
+#btn:active{transform:translateX(-50%) scale(.96)}
+#btn:disabled{opacity:0;pointer-events:none}
+#btn:focus-visible{outline:2px solid #ffd24a;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="name"><b>BIT KNIGHT</b><span>각성 완료</span></div>
+<div id="hint">버튼을 누르면 깨어나요</div>
+<button id="btn">▶ 각성</button>
+
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const btn = document.getElementById('btn'), nameEl = document.getElementById('name'), hint = document.getElementById('hint');
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+
+let W, H, DPR, cell, cx, baseY;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  cell = Math.max(5, Math.min(H * 0.5 / 29, W * 0.95 / 40));
+  cx = W / 2; baseY = H * 0.8;
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- 0/1 글자 스프라이트 ---------- */
+const sprCache = {}, glowCache = {};
+function spr(col) {
+  if (sprCache[col]) return sprCache[col];
+  return sprCache[col] = ['0', '1'].map(d => {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 48;
+    const g = c.getContext('2d');
+    g.font = 'bold 38px ui-monospace,Menlo,Consolas,monospace';
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = col; g.fillText(d, 20, 26);
+    return c;
+  });
+}
+function glow(col) {
+  if (glowCache[col]) return glowCache[col];
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, col); gr.addColorStop(.2, col + 'cc'); gr.addColorStop(.5, col + '33'); gr.addColorStop(1, col + '00');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return glowCache[col] = c;
+}
+function digit(col, d, x, y, s, a) {
+  ctx.globalAlpha = a;
+  ctx.drawImage(spr(col)[d], x - s * .42, y - s * .5, s * .83, s);
+}
+function glowAt(col, x, y, s, a) {
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a;
+  ctx.drawImage(glow(col), x - s / 2, y - s / 2, s, s);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 색 ---------- */
+const BASE_COL = { H: '#5a6478', F: '#1a1e28', C: '#3d4556', O: '#6a7a99', L: '#2f3645', h: '#5a6478' };
+const AW_COL = { A: '#ffd24a', M: '#d9f3ff', N: '#7fd8ff', E: '#ffffff', O: '#ffffff', G: '#ffd24a', B: '#ffd24a' };
+const CYAN = '#4fd8ff', ICE = '#9ff0ff', WHITE = '#ffffff', CAPE = ['#1b3b8f', '#2a56c6'];
+
+/* ---------- 도트 (왼쪽 절반만 적고 좌우 대칭) ---------- */
+const BASE_HALF = [
+  "......HH", ".....HHH", "....HHHH", "....HHFF", "....HHFF", ".....HFF", "......HH",
+  "....CCCC", "...CCCCC", "..CCCCCC", "..CCCCCO", "..CCCCCO", "..hCCCCC", "..hCCCCC",
+  "...CCCCC", "...CCCCC", "....CCCC", "....LLL.", "....LLL.", "....LLL.", "...LLLL."
+];
+const AW_HALF = [
+  "...........A..", "..........AA..", "..........AMMM", ".........MMMMM", ".........MMEEM",
+  ".........MMMMM", "..........MMMM", "...........MMM", "......AAMMMMMM", ".....AMMMMMMMM",
+  "....AMMMMMMMMM", "....MMMMMMNNNN", "....MMMMMNNNNO", "....MMMMMNNNNO", "...GGMMMMMNNNN",
+  "...GGMMMMMMMMM", "...GG.MMMMMMMM", "......BBBBBBBB", ".......MMMMMMM", ".......MMMMMMM",
+  "........MMMM..", "........MMMM..", "........MMMM..", "........MMMM..", "........NNNN..",
+  "........MMMM..", "........MMMM..", ".......MMMMM..", "......MMMMMM.."
+];
+function mirror(half) {
+  const w = half[0].length * 2, h = half.length, cells = [];
+  half.forEach((r, y) => {
+    const full = r + [...r].reverse().join('');
+    for (let x = 0; x < full.length; x++) if (full[x] !== '.') cells.push({ x, y, c: full[x] });
+  });
+  return { w, h, cells };
+}
+const BASE = mirror(BASE_HALF), AW = mirror(AW_HALF);
+// 스프라이트 좌표 → 화면 좌표 (바닥 정렬, 가운데 정렬)
+const sx = (spr, x) => cx + (x - spr.w / 2 + .5) * cell;
+const sy = (spr, y) => baseY - (spr.h - y - .5) * cell;
+
+/* ---------- 망토 ---------- */
+const capeCells = [];
+for (let r = 9; r <= 27; r++) {
+  const hw = Math.round(8 + (r - 9) * .35);
+  for (let x = 14 - hw; x < 14 + hw; x++) capeCells.push({ x, y: r, c: (x + r) % 3 ? 0 : 1, d: Math.random() < .5 ? 0 : 1 });
+}
+
+/* ---------- 타임라인(초) ---------- */
+const BEATS = [1.0, 1.8, 2.45, 2.95, 3.35, 3.65, 3.9];
+const T_BREAK = 4.2, T_FORM = 6.0, T_IMPACT = 7.7, DONE = 9.2;
+
+/* ---------- 파티클 풀 (각성 후 모습 기준) ---------- */
+let P = [];
+function initParticles() {
+  const bc = BASE.cells.slice().sort(() => Math.random() - .5);
+  P = AW.cells.map((t, i) => {
+    const b = i < bc.length ? bc[i] : null;
+    return {
+      t, b, d: Math.random() < .5 ? 0 : 1,
+      ang0: Math.random() * TAU, spd: 3 + Math.random() * 2.5,
+      hy: Math.random() - .45, R: 8 + Math.random() * 7,
+      land: T_FORM + 1.1 * (1 - t.y / AW.h) + Math.random() * .1,
+      vcol: Math.random() < .3 ? WHITE : Math.random() < .5 ? ICE : CYAN
+    };
+  });
+}
+initParticles();
+
+/* ---------- 배경 ---------- */
+const bgStars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random() * .7, r: Math.random() * 1.1 + .3, ph: Math.random() * TAU }));
+const streams = Array.from({ length: 34 }, () => ({ x: Math.random(), y: Math.random(), v: .04 + Math.random() * .08, len: 6 + Math.floor(Math.random() * 10),
+  bits: Array.from({ length: 16 }, () => Math.random() < .5 ? 0 : 1) }));
+const wingBits = Array.from({ length: 300 }, () => Math.random() < .5 ? 0 : 1);
+
+/* ---------- 상태 ---------- */
+let running = false, t0 = 0, last = performance.now(), named = false, finished = false;
+let fx = [], rings = [];
+function start() {
+  initParticles(); fx = []; rings = [];
+  running = true; named = false; finished = false; t0 = performance.now();
+  btn.disabled = true; hint.style.opacity = 0; nameEl.classList.remove('on');
+}
+btn.addEventListener('click', start);
+
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const t = running ? (now - t0) / 1000 : 0;
+  const midY = baseY - 15 * cell, figH = AW.h * cell;
+  ctx.clearRect(0, 0, W, H);
+
+  // 심장 박동 세기
+  let beat = 0, beatIdx = -1;
+  if (running) BEATS.forEach((b, i) => { const s = t - b; if (s >= 0 && s < .5) { beat = Math.max(beat, 1 - s / .5); beatIdx = i; } });
+
+  // 화면 흔들림
+  let shake = 0;
+  if (running) {
+    shake += beat * (3 + beatIdx * 1.2);
+    if (t > T_BREAK && t < T_IMPACT) shake += 1.5 + (t - T_BREAK) * .8;
+    if (t > T_IMPACT) shake += 16 * Math.max(0, 1 - (t - T_IMPACT) / .7);
+  }
+  ctx.save();
+  ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+
+  // 배경 별
+  for (const s of bgStars) {
+    ctx.globalAlpha = .2 + .3 * (0.5 + 0.5 * Math.sin(now / 900 + s.ph));
+    ctx.fillStyle = '#cfe0ff'; ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
+  }
+
+  const awake = running && t > T_IMPACT;
+  const after = awake ? t - T_IMPACT : 0;
+  const bob = awake ? Math.sin(after * 1.6) * cell * .4 : 0;
+
+  // 각성 후: 위로 흐르는 0/1 줄기 + 뒤쪽 큰 빛
+  if (awake) {
+    const sa = Math.min(1, after / 1.2);
+    const bs = spr('#3f7fd8');
+    for (const s of streams) {
+      s.y -= s.v * dt; if (s.y < -.3) { s.y = 1.1; s.x = Math.random(); }
+      if (Math.random() < .05) s.bits[Math.floor(Math.random() * 16)] ^= 1;
+      for (let i = 0; i < s.len; i++) {
+        ctx.globalAlpha = sa * .16 * (1 - i / s.len);
+        ctx.drawImage(bs[s.bits[i]], s.x * W, s.y * H + i * 15, 11, 13);
+      }
+    }
+    glowAt(CYAN, cx, midY + bob, figH * 2.1, (.28 + .08 * Math.sin(after * 3)) * sa);
+  }
+
+  // 박동 링
+  if (beat > 0) {
+    const coreX = cx, coreY = sy(BASE, 10.5);
+    const r = (1 - beat) * cell * 38;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = beat * .6;
+    ctx.strokeStyle = CYAN; ctx.lineWidth = 2 + beat * 3;
+    ctx.beginPath(); ctx.arc(coreX, coreY, r, 0, TAU); ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // 0/1 깜빡임
+  for (let i = 0; i < 10; i++) P[Math.floor(Math.random() * P.length)].d ^= 1;
+  for (let i = 0; i < 6; i++) wingBits[Math.floor(Math.random() * wingBits.length)] ^= 1;
+
+  // 날개 (각성 후)
+  if (awake) drawWings(after, bob);
+
+  // 망토 (각성 직전부터)
+  if (running && t > T_IMPACT - .6) {
+    const ca = clamp((t - (T_IMPACT - .6)) / .8, 0, 1);
+    for (const c of capeCells) {
+      const sway = Math.sin(now / 500 + c.y * .35) * .35 * (c.y - 9) / 18;
+      digit(CAPE[c.c], c.d, sx(AW, c.x + sway), sy(AW, c.y) + bob, cell * 1.2, ca * .9);
+    }
+    if (Math.random() < .2) capeCells[Math.floor(Math.random() * capeCells.length)].d ^= 1;
+  }
+
+  // 몸 (파티클)
+  const s = cell * 1.25;
+  const coreBoost = running ? Math.min(1, t / BEATS[BEATS.length - 1]) : 0;
+  for (const p of P) {
+    let x, y, col, a = 1, g = 0;
+    const vortex = () => {
+      const tt = t - T_BREAK;
+      const ang = p.ang0 + p.spd * tt * (1 + tt * .5);
+      const R = p.R * cell * (1 + p.hy * .4);
+      return { x: cx + Math.cos(ang) * R, y: midY + p.hy * figH + Math.sin(ang) * R * .18, z: Math.sin(ang) };
+    };
+    if (!running || t < T_BREAK) {
+      if (!p.b) continue;
+      x = sx(BASE, p.b.x); y = sy(BASE, p.b.y);
+      col = BASE_COL[p.b.c];
+      if (p.b.c === 'O') { col = beat > .3 ? WHITE : CYAN; g = .3 + coreBoost * .5 + beat; }
+      if (beat > 0) { x += (Math.random() - .5) * beat * cell * .4; }
+      a = running ? 1 : .75;
+    } else if (t < p.land) {
+      const v = vortex();
+      const k = clamp((t - T_BREAK) / .7, 0, 1), e = ease(k);
+      const fx0 = p.b ? sx(BASE, p.b.x) : cx, fy0 = p.b ? sy(BASE, p.b.y) : sy(BASE, 10.5);
+      x = fx0 + (v.x - fx0) * e; y = fy0 + (v.y - fy0) * e;
+      col = p.vcol; a = (.45 + .55 * (v.z * .5 + .5)) * (p.b ? 1 : e); g = .25;
+    } else {
+      const k = clamp((t - p.land) / .5, 0, 1), e = ease(k);
+      const tx = sx(AW, p.t.x), ty = sy(AW, p.t.y) + bob;
+      if (k < 1) {
+        const v = vortex(); x = v.x + (tx - v.x) * e; y = v.y + (ty - v.y) * e; col = p.vcol; g = .3;
+      } else {
+        x = tx; y = ty;
+        const since = t - p.land - .5;
+        col = since < .25 ? WHITE : AW_COL[p.t.c];
+        if (since < .25) g = .8 * (1 - since / .25);
+        if (p.t.c === 'E' || p.t.c === 'O') g = .7 + .3 * Math.sin(now / 160);
+        if (p.t.c === 'A' || p.t.c === 'G') g = Math.max(g, .25);
+      }
+    }
+    digit(col, p.d, x, y, s, a);
+    if (g > 0) glowAt(col === WHITE ? ICE : col, x, y, s * 2.6, Math.min(1, g) * a);
+  }
+
+  // 코어 빛 (박동)
+  if (running && t < T_BREAK) glowAt(CYAN, cx, sy(BASE, 10.5), cell * (5 + 14 * beat + 6 * coreBoost), .35 + .6 * beat);
+  // 소용돌이 중심 빛
+  if (running && t > T_BREAK && t < T_IMPACT) {
+    const k = clamp((t - T_BREAK) / (T_IMPACT - T_BREAK), 0, 1);
+    glowAt(ICE, cx, midY, figH * (.4 + k * .8), .25 + k * .35);
+  }
+
+  // 각성 충격
+  if (running && t > T_IMPACT && rings.length === 0) {
+    rings.push({ t: T_IMPACT, flat: true }, { t: T_IMPACT, flat: false }, { t: T_IMPACT + .18, flat: true });
+    for (let i = 0; i < 70; i++) {
+      const dir = Math.random() < .5 ? -1 : 1, sp = cell * (20 + Math.random() * 60);
+      fx.push({ x: cx + dir * cell * 3, y: baseY, vx: dir * sp, vy: -cell * (10 + Math.random() * 40), t: 0, life: .7 + Math.random() * .6,
+        col: Math.random() < .5 ? ICE : WHITE, d: Math.random() < .5 ? 0 : 1, size: cell * (.9 + Math.random() * .6), grav: 1 });
+    }
+  }
+  drawRings(t, midY);
+
+  // 오라 (위로 솟는 0/1)
+  if (awake) {
+    for (let i = 0; i < 5; i++) {
+      const c = AW.cells[Math.floor(Math.random() * AW.cells.length)];
+      fx.push({ x: sx(AW, c.x) + (Math.random() - .5) * cell, y: sy(AW, c.y) + bob, vx: (Math.random() - .5) * cell * 3,
+        vy: -cell * (6 + Math.random() * 12), t: 0, life: .7 + Math.random() * .7,
+        col: Math.random() < .4 ? WHITE : Math.random() < .5 ? ICE : CYAN, d: Math.random() < .5 ? 0 : 1, size: cell * (.7 + Math.random() * .5), grav: 0 });
+    }
+  }
+  updateFx(dt);
+
+  ctx.restore();
+
+  // 섬광
+  if (running && t > T_IMPACT && t < T_IMPACT + .45) {
+    ctx.globalAlpha = .85 * (1 - (t - T_IMPACT) / .45); ctx.fillStyle = '#eafaff'; ctx.fillRect(0, 0, W, H);
+  }
+  if (beat > 0) { ctx.globalAlpha = beat * .08; ctx.fillStyle = CYAN; ctx.fillRect(0, 0, W, H); }
+  ctx.globalAlpha = 1;
+
+  if (running && t > T_IMPACT + .25 && !named) { named = true; nameEl.classList.add('on'); }
+  if (running && t > DONE && !finished) { finished = true; btn.textContent = '↻ 다시'; btn.disabled = false; }
+
+  requestAnimationFrame(frame);
+}
+
+function drawWings(after, bob) {
+  const g = clamp(after / .7, 0, 1);
+  let n = 0;
+  for (const side of [-1, 1]) {
+    const ax = sx(AW, side < 0 ? 8 : 19), ay = sy(AW, 9) + bob;
+    for (let f = 0; f < 7; f++) {
+      const flap = Math.sin(after * 2.2) * .14 * (f / 6 + .5);
+      const ang = (58 - f * 17) * Math.PI / 180 + flap;
+      const len = Math.round((15 - Math.abs(f - 2) * 1.6) * g);
+      for (let k = 1; k <= len; k++) {
+        const x = ax + Math.cos(ang) * k * cell * .95 * side;
+        const y = ay - Math.sin(ang) * k * cell * .95 + k * k * cell * .012;
+        const fade = 1 - k / (len + 1) * .6, col = k < len * .5 ? ICE : CYAN;
+        digit(col, wingBits[n++ % wingBits.length], x, y, cell * 1.15, fade * .9);
+        if (k === len) glowAt(CYAN, x, y, cell * 3, .6);
+      }
+    }
+  }
+}
+
+function drawRings(t, midY) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const r of rings) {
+    const k = (t - r.t) / .9; if (k < 0 || k > 1) continue;
+    const R = k * Math.max(W, H) * .9, n = 90, a = 1 - k;
+    const oy = r.flat ? baseY : midY, sq = r.flat ? .22 : 1;
+    for (let i = 0; i < n; i++) {
+      const ang = i / n * TAU, x = cx + Math.cos(ang) * R, y = oy + Math.sin(ang) * R * sq;
+      ctx.globalAlpha = a * .9;
+      ctx.drawImage(spr(i % 3 ? ICE : WHITE)[(i + Math.floor(t * 20)) % 2], x - cell * .5, y - cell * .6, cell * 1.1, cell * 1.3);
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+
+function updateFx(dt) {
+  if (fx.length > 1400) fx.splice(0, fx.length - 1400);
+  ctx.globalCompositeOperation = 'lighter';
+  const grav = cell * 60;
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const p = fx[i]; p.t += dt;
+    if (p.t > p.life) { fx.splice(i, 1); continue; }
+    p.vx *= Math.pow(.3, dt); p.vy += grav * p.grav * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const f = p.t / p.life, a = 1 - f * f;
+    if (Math.random() < .05) p.d ^= 1;
+    ctx.globalAlpha = a * .35;
+    ctx.drawImage(glow(p.col), p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
+    ctx.globalAlpha = a;
+    ctx.drawImage(spr(p.col)[p.d], p.x - p.size * .42, p.y - p.size * .5, p.size * .83, p.size);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
